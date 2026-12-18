@@ -1,3 +1,4 @@
+use crate::presence::{Presence, Subscription};
 use crate::registry::{Grant, Mutation, Registry};
 use anyhow::Result;
 use iroh_base::EndpointId;
@@ -22,11 +23,13 @@ struct Session {
     id: EndpointId,
     expires: Option<i64>,
     revoked: bool,
+    live: bool,
 }
 
 struct State {
     mode: Mutex<Mode>,
     sessions: Mutex<HashMap<ConnectionId, Session>>,
+    presence: Presence,
     denied: [AtomicU64; 3],
 }
 
@@ -43,6 +46,7 @@ impl Gate {
         Self(Arc::new(State {
             mode: Mutex::new(mode),
             sessions: Mutex::default(),
+            presence: Presence::default(),
             denied: Default::default(),
         }))
     }
@@ -56,6 +60,14 @@ impl Gate {
         }
     }
 
+    pub fn subscribe(&self, signed: veil_link_proto::management::Signed) -> Result<Subscription> {
+        // Serialize the grant check and subscription with remove/unregister.
+        self.registry(|db| {
+            let (device, hosts) = db.presence(signed, now())?;
+            Ok(self.0.presence.subscribe(device, hosts))
+        })
+    }
+
     pub fn mutate(
         &self,
         clients: &Clients,
@@ -63,6 +75,9 @@ impl Gate {
     ) -> Result<Reply> {
         self.registry(|db| {
             let result = op(db)?;
+            if let Some((host, device)) = result.unlink {
+                self.0.presence.unlink(&host, device.as_deref());
+            }
             let affected = result
                 .disconnect
                 .iter()
@@ -71,6 +86,10 @@ impl Gate {
             for session in self.0.sessions.lock().unwrap().values_mut() {
                 if affected.contains(&session.id) {
                     session.revoked = true;
+                    if session.live {
+                        session.live = false;
+                        self.0.presence.connection(session.id.to_string(), false);
+                    }
                 }
             }
             for id in affected {
@@ -117,7 +136,7 @@ impl Gate {
             .lock()
             .unwrap()
             .values()
-            .filter(|s| !s.revoked)
+            .filter(|s| s.live)
             .map(|s| s.id.to_string())
             .collect()
     }
@@ -146,6 +165,7 @@ impl Gate {
                 id,
                 expires,
                 revoked: false,
+                live: false,
             },
         );
         Ok(Access::Allow)
@@ -195,6 +215,12 @@ impl AccessControl for Gate {
         .await
         {
             Ok(Ok((decision, mut guard))) => {
+                if let Some(session) = self.0.sessions.lock().unwrap().get_mut(&cid)
+                    && !session.revoked
+                {
+                    session.live = true;
+                    self.0.presence.connection(session.id.to_string(), true);
+                }
                 guard.handed_off = true;
                 decision
             }
@@ -202,6 +228,10 @@ impl AccessControl for Gate {
         }
     }
     fn on_disconnect(&self, _id: EndpointId, cid: ConnectionId) {
-        self.0.sessions.lock().unwrap().remove(&cid);
+        if let Some(session) = self.0.sessions.lock().unwrap().remove(&cid)
+            && session.live
+        {
+            self.0.presence.connection(session.id.to_string(), false);
+        }
     }
 }

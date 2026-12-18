@@ -10,6 +10,7 @@ use url::Url;
 
 pub const SKEW: u64 = 60;
 pub const MAX_BODY: usize = 4096;
+pub const PRESENCE: &str = "/v1/devices/presence";
 pub const REGISTER: &str = "/v1/hosts/register";
 pub const TICKET: &str = "/v1/tickets";
 pub const ADD: &str = "/v1/devices/register";
@@ -19,6 +20,7 @@ pub const UNREGISTER: &str = "/v1/hosts/unregister";
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Presence { hosts: Vec<String> },
     Register { invite: String, name: String },
     Ticket { ttl_seconds: u32 },
     Add { device: String },
@@ -114,6 +116,7 @@ fn envelope(
 impl Action {
     pub fn path(&self) -> &'static str {
         match self {
+            Self::Presence { .. } => PRESENCE,
             Self::Register { .. } => REGISTER,
             Self::Ticket { .. } => TICKET,
             Self::Add { .. } => ADD,

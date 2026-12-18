@@ -2,6 +2,7 @@
 //! socket, never an HTTP admin route.
 mod access;
 mod config;
+mod presence;
 mod registry;
 mod service;
 mod tls;

@@ -422,3 +422,93 @@ async fn encrypted_iroh_stream_uses_only_private_relay() -> Result<()> {
     tokio::join!(host.close(), phone.close());
     Ok(())
 }
+
+async fn snapshot(response: &mut reqwest::Response) -> Result<serde_json::Value> {
+    let mut line = Vec::new();
+    loop {
+        let chunk = response.chunk().await?.context("presence stream ended")?;
+        line.extend_from_slice(&chunk);
+        if line.ends_with(b"\n") {
+            return Ok(serde_json::from_slice(&line)?);
+        }
+    }
+}
+
+#[tokio::test]
+async fn presence_is_scoped_live_replay_safe_and_revocable() -> Result<()> {
+    let f = Fixture::new(true).await?;
+    let a = f.register().await?;
+    let b = f.register().await?;
+    let unrelated = f.register().await?;
+    let phone = SecretKey::generate();
+    let device = phone.public().to_string();
+    let first = a.public().to_string();
+    let second = b.public().to_string();
+    let action = Action::Presence {
+        hosts: vec![
+            first.clone(),
+            second.clone(),
+            unrelated.public().to_string(),
+        ],
+    };
+    let url = format!("{}v1/devices/presence", f.origin);
+    let (headers, body) = action.sign(&phone, &f.origin)?;
+    let post = || {
+        f.http
+            .post(&url)
+            .headers(headers.clone())
+            .body(body.clone())
+            .send()
+    };
+    assert_eq!(post().await?.status(), 403);
+    for key in [&a, &b] {
+        f.manage(
+            key,
+            Action::Add {
+                device: device.clone(),
+            },
+        )
+        .await?;
+    }
+    assert_eq!(post().await?.status(), 403);
+    let _other = f.connect(&unrelated, None).await?;
+    let (h, data) = action.sign(&phone, &f.origin)?;
+    let request = || {
+        f.http
+            .post(&url)
+            .headers(h.clone())
+            .body(data.clone())
+            .send()
+    };
+    let mut response = request().await?.error_for_status()?;
+    assert_eq!(response.headers()["content-type"], "application/x-ndjson");
+    assert_eq!(request().await?.status(), 403);
+    assert_eq!(
+        snapshot(&mut response).await?,
+        serde_json::json!({&first:false,&second:false})
+    );
+    let conn = f.connect(&a, None).await?;
+    assert_eq!(
+        snapshot(&mut response).await?,
+        serde_json::json!({&first:true,&second:false})
+    );
+    drop(conn);
+    assert_eq!(
+        snapshot(&mut response).await?,
+        serde_json::json!({&first:false,&second:false})
+    );
+    let _b = f.connect(&b, None).await?;
+    assert_eq!(
+        snapshot(&mut response).await?,
+        serde_json::json!({&first:false,&second:true})
+    );
+    f.manage(&b, Action::Remove { device }).await?;
+    assert_eq!(
+        snapshot(&mut response).await?,
+        serde_json::json!({&first:false})
+    );
+    f.admin(&["remove", &first]).await?;
+    assert_eq!(snapshot(&mut response).await?, serde_json::json!({}));
+    assert!(response.chunk().await?.is_none());
+    Ok(())
+}

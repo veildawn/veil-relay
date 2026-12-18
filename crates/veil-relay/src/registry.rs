@@ -11,6 +11,7 @@ pub struct Registry(Connection);
 pub struct Mutation {
     pub reply: Reply,
     pub disconnect: Vec<String>,
+    pub unlink: Option<(String, Option<String>)>,
 }
 
 pub enum Grant {
@@ -131,6 +132,36 @@ impl Registry {
         Ok(())
     }
 
+    // The signer here is a phone. A temporary ticket or a different Mac's
+    // device grant never authorizes a presence subscription.
+    pub fn presence(&self, signed: Signed, now: i64) -> Result<(String, Vec<String>)> {
+        let Action::Presence { hosts } = signed.action else {
+            anyhow::bail!("wrong_operation")
+        };
+        ensure!((1..=48).contains(&hosts.len()), "invalid_batch");
+        ensure!(signed.timestamp.abs_diff(now) <= api::SKEW, "stale");
+        let device = signed.host;
+        // A denied proof must not become usable after a later pairing.
+        self.0.execute(
+            "INSERT INTO nonces VALUES (?1,?2,?3)",
+            params![device, signed.nonce, signed.timestamp + api::SKEW as i64],
+        )?;
+        let mut permitted = Vec::new();
+        let mut query = self
+            .0
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM devices WHERE host=?1 AND id=?2)")?;
+        for host in hosts {
+            parse_id(&host)?;
+            if query.query_row(params![host, device], |r| r.get::<_, bool>(0))? {
+                permitted.push(host);
+            }
+        }
+        ensure!(!permitted.is_empty(), "denied");
+        permitted.sort_unstable();
+        permitted.dedup();
+        Ok((device, permitted))
+    }
+
     pub fn manage(&mut self, signed: Signed, origin: &str, now: i64) -> Result<Mutation> {
         let Signed {
             host,
@@ -213,9 +244,11 @@ impl Registry {
                     params![host, device],
                 )?;
                 if count > 0 {
+                    mutation.unlink = Some((host, Some(device.clone())));
                     mutation.disconnect.push(device);
                 }
             }
+            Action::Presence { .. } => anyhow::bail!("wrong_operation"),
             Action::Unregister => unreachable!(),
         }
         tx.commit()?;
@@ -239,6 +272,7 @@ impl Registry {
         tx.commit()?;
         Ok(Mutation {
             disconnect: ids,
+            unlink: Some((host.to_owned(), None)),
             ..Default::default()
         })
     }
