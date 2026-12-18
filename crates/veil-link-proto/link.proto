@@ -1,0 +1,67 @@
+syntax = "proto3";
+package veil.link.v1;
+// Each message has a 4-byte big endian length prefix (1..65536). The sole
+// exception is the opaque byte stream following a single StreamHeader.
+message Command {
+  uint64 id = 1;
+  oneof operation {
+    Configure configure = 2; // required first, exactly once
+    string allow = 3;       // local paired ID (canonical hex)
+    string revoke = 4;      // local, closes active connections
+    Window window = 5;      // TTL 0 closes
+    Manage manage = 6;      // separate relay grant, not local authorization
+    bool status = 7;
+  }
+}
+message Configure {
+  bytes secret_key = 1;    // 32 bytes from Keychain, passed only via the pipe
+  repeated Relay relays = 2;
+  repeated string allowed = 3;
+  string socket = 4;       // absolute .../run/veild-link.sock
+}
+message Relay {
+  string url = 1; // https://host[:port]/
+  uint32 quic_port = 2; // UDP discovery; zero disables
+  string token = 3;     // only for shared token mode
+}
+message Window {
+  uint32 ttl_seconds = 1; // 0..300, five attempts
+  string ticket_relay = 2; // optional; if set: fetch ticket before opening
+}
+message Manage {
+  string relay_url = 1;
+  oneof action {
+    Register register = 2;
+    string add_device = 3;
+    string remove_device = 4;
+    bool unregister = 5;
+  }
+}
+message Register { string invite = 1; string name = 2; }
+message Event {
+  uint64 id = 1; // command ID; zero for asynchronous updates
+  oneof result {
+    Ready ready = 2;
+    string error = 3;
+    bool ok = 4;
+    RelayState relay = 5;
+    Peer peer = 6;
+    Ticket ticket = 7;
+    bool window_open = 8;
+  }
+}
+message Ready {
+  string host_id = 1;
+  repeated string bound = 2;
+  repeated string addresses = 3;
+}
+message RelayState { string url = 1; bool connected = 2; string reason = 3; }
+message Peer {
+  string endpoint_id = 1;
+  string alpn = 2;
+  string path = 3; // direct, relay, unknown
+  bool connected = 4;
+  uint64 connection_id = 5; // local, scoped to the live process
+}
+message Ticket { string url = 1; string token = 2; int64 expires_at = 3; }
+message StreamHeader { string endpoint_id = 1; string alpn = 2; string path = 3; }

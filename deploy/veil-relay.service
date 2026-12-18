@@ -1,0 +1,30 @@
+[Unit]
+Description=Veil private iroh relay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=veil-relay
+Group=veil-relay
+StateDirectory=veil-relay
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/bin/veil-relay --config /etc/veil-relay/relay.toml serve
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

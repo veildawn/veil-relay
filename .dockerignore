@@ -1,0 +1,9 @@
+**
+!Cargo.toml
+!Cargo.lock
+!crates/
+!crates/**
+**/.DS_Store
+**/*.pem
+**/*.key
+**/*.sqlite*

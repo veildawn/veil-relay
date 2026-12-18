@@ -1,0 +1,20 @@
+services:
+  relay:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+    volumes:
+      - ./relay.toml:/etc/veil-relay/relay.toml:ro
+      - relay-data:/var/lib/veil-relay
+    ports:
+      - "443:443/tcp"
+      - "80:80/tcp"
+      - "7842:7842/udp"
+volumes:
+  relay-data: {}

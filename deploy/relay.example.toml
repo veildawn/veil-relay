@@ -1,0 +1,27 @@
+# Copy to relay.toml (0600) outside the source tree. Use a real DNS name.
+hostname = "relay.example.com"
+data_dir = "/var/lib/veil-relay/data"
+
+[tls]
+mode = "acme"                  # TLS-ALPN-01 on TCP 443
+contact = "admin@example.com"  # optional, omit for registration without email
+staging = true                 # test first; set false for publicly trusted certs
+# Alternative: remove the three keys above and supply a certificate + private key.
+# mode = "manual"
+# cert = "/etc/veil-relay/fullchain.pem"
+# key = "/etc/veil-relay/privkey.pem"
+
+[listen]
+https = "[::]:443"
+http = "[::]:80"               # optional; /generate_204 only
+quic = "[::]:7842"             # optional; QUIC address discovery
+metrics = "127.0.0.1:9090"     # optional; loopback only
+
+[access]
+mode = "registry"
+# Compatibility: replace mode with "shared_token" and set a random shared_token
+# of >=32 printable ASCII bytes here. Do not commit the resulting file.
+
+[limits]
+bytes_per_second = 2000000     # per relay connection, zero disables
+burst_bytes = 4000000
